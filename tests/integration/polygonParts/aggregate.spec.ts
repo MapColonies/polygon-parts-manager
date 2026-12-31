@@ -317,6 +317,21 @@ describe('aggregate', () => {
     });
 
     describe('Bad Path', () => {
+      const params = { polygonPartsEntityName: 'some_entity_orthophoto' as EntityIdentifier };
+
+      it('should return 415 status code if there is no request body', async () => {
+        const response = await requestSender.aggregateLayerMetadata({ params });
+
+        expect(response.status).toBe(httpStatusCodes.UNSUPPORTED_MEDIA_TYPE);
+      });
+
+      it('should return 400 status code if the request body has no filter', async () => {
+        const response = await requestSender.aggregateLayerMetadata({ params, body: {} as AggregatePolygonPartsRequestBody });
+
+        expect(response.status).toBe(httpStatusCodes.BAD_REQUEST);
+        expect(response).toSatisfyApiSpec();
+      });
+
       describe('topological error', () => {
         let entityIdentifier: EntityIdentifier;
         const { max: maxResolutionDeg, min: minResolutionDeg } = CORE_VALIDATIONS.resolutionDeg;

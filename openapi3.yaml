@@ -271,7 +271,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/AggregationFilterPayload'
-        required: false
+        required: true
       responses:
         '200':
           description: OK

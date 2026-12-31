@@ -251,7 +251,11 @@ paths:
         polygon parts filter (optional)
       description: >
         Get aggregated polygon parts data by polygon parts entity name and
-        polygon parts filter (optional)
+        polygon parts filter (optional). With a filter, the resolution fields
+        hold the delivered resolution (each part is limited by the
+        maxResolutionDeg of the filter features it is under) instead of the
+        stored one, and ingestionDateUTC and productVersion are added. Without
+        a filter (null or no features) the stored values are returned.
       operationId: aggregationLayerMetadata
       parameters:
         - in: path
@@ -267,7 +271,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/AggregationFilterPayload'
-        required: false
+        required: true
       responses:
         '200':
           description: OK
@@ -620,6 +624,16 @@ components:
             sensors:
               $ref: >-
                 ./SchemaRaster/core/polygon-parts.yaml#/components/schemas/Sensors
+            ingestionDateUTC:
+              allOf:
+                - $ref: >-
+                    ./SchemaRaster/core/polygon-parts.yaml#/components/schemas/IngestionDateUTC
+                - description: Latest ingestion date of the parts in the filter, returned only with a filter
+            productVersion:
+              allOf:
+                - $ref: >-
+                    ./SchemaRaster/core/layerMetadata.yaml#/components/schemas/ProductVersion
+                - description: Highest product version of the parts in the filter, returned only with a filter
     AggregationFilterPayload:
       type: object
       properties:

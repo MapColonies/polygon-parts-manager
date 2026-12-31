@@ -1,5 +1,6 @@
 import type {
   AggregationFeature,
+  FilteredAggregationFeature,
   IntersectedFeatureCollection,
   IntersectionFeatureCollection,
   PolygonPartsEntityName,
@@ -195,7 +196,7 @@ export interface AggregateLayerMetadataOptions {
 /**
  * Get aggregation layer metadata response
  */
-export type AggregationLayerMetadataResponse = AggregationFeature;
+export type AggregationLayerMetadataResponse = AggregationFeature | FilteredAggregationFeature;
 
 /**
  * Get exists options

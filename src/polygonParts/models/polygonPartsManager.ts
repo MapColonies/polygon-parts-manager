@@ -1,8 +1,8 @@
 import { ConflictError, InternalServerError, NotFoundError } from '@map-colonies/error-types';
 import type { Logger } from '@map-colonies/js-logger';
-import { degreesPerPixelToZoomLevel } from '@map-colonies/mc-utils';
+import { degreesPerPixelToZoomLevel, zoomLevelToResolutionMeter } from '@map-colonies/mc-utils';
 import type { PolygonPartValidationError, PolygonPartsChunkValidationResult } from '@map-colonies/raster-shared';
-import { AggregationFeature, CORE_VALIDATIONS, JobTypes, ValidationErrorType } from '@map-colonies/raster-shared';
+import { CORE_VALIDATIONS, JobTypes, ValidationErrorType } from '@map-colonies/raster-shared';
 import lodash, { omit, uniqBy } from 'lodash';
 import { inject, injectable } from 'tsyringe';
 import type { EntityManager, SelectQueryBuilder } from 'typeorm';
@@ -279,7 +279,9 @@ export class PolygonPartsManager {
   }
 
   public async aggregateLayerMetadata(options: AggregateLayerMetadataOptions): Promise<AggregationLayerMetadataResponse> {
-    const { polygonPartsEntityName, filter } = options;
+    const { polygonPartsEntityName } = options;
+    // an empty feature list means the whole layer, same as no filter
+    const filter = options.filter !== null && options.filter.features.length > 0 ? options.filter : null;
 
     const logger = this.logger.child({ polygonPartsEntityName });
     logger.info({ msg: 'Metadata aggregation request' });
@@ -302,7 +304,7 @@ export class PolygonPartsManager {
         });
 
         try {
-          const result = await aggregationQueryToExecute.getRawOne<{ feature: AggregationFeature }>();
+          const result = await aggregationQueryToExecute.getRawOne<{ feature: AggregationLayerMetadataResponse }>();
           return result;
         } catch (error) {
           let errorMessage: string;
@@ -322,6 +324,12 @@ export class PolygonPartsManager {
           geometry: null,
           properties: null,
         };
+      }
+      if (filter && response.feature.properties !== null) {
+        // the delivered resolution is limited by the request, so its meters come from the zoom table and not from the stored values
+        const { properties } = response.feature;
+        properties.maxResolutionMeter = this.resolutionDegToMeter(properties.maxResolutionDeg);
+        properties.minResolutionMeter = this.resolutionDegToMeter(properties.minResolutionDeg);
       }
 
       return response.feature;
@@ -534,10 +542,12 @@ export class PolygonPartsManager {
       selectOutputColumns: [
         'imaging_time_begin_utc',
         'imaging_time_end_utc',
-        'resolution_degree',
+        'greatest("resolution_degree", requested_max_resolution_deg) as "resolution_degree"',
         'resolution_meter',
         'horizontal_accuracy_ce90',
         'sensors',
+        'ingestion_date_utc',
+        'product_version',
       ],
     };
 
@@ -815,6 +825,14 @@ export class PolygonPartsManager {
     }
   }
 
+  private resolutionDegToMeter(resolutionDeg: number): number {
+    const resolutionMeter = zoomLevelToResolutionMeter(degreesPerPixelToZoomLevel(resolutionDeg));
+    if (resolutionMeter === undefined) {
+      throw new InternalServerError(`Could not convert resolution ${resolutionDeg} degrees/pixel to meters`);
+    }
+    return resolutionMeter;
+  }
+
   private buildAggregationLayerMetadataQuery(context: {
     entityManager: EntityManager;
     options: AggregateLayerMetadataOptions;
@@ -905,6 +923,15 @@ export class PolygonPartsManager {
       }, 'sensors')
       .from(baseTable, 'polygon_part');
 
+    if (filteredPolygonPartsQuery) {
+      metadataAggregationCTE
+        .addSelect('max("polygon_part".ingestion_date_utc)::timestamptz', 'ingestionDateUTC')
+        .addSelect(
+          `(array_agg("polygon_part".product_version order by string_to_array("polygon_part".product_version, '.')::int[] desc))[1]`,
+          'productVersion'
+        );
+    }
+
     const aggregationQueryBuilder = queryBuilder
       .addCommonTableExpression(footprintUnionCTE, 'footprint_union')
       .addCommonTableExpression(footprintSmoothCTE, 'footprint_smooth')
@@ -929,7 +956,11 @@ export class PolygonPartsManager {
               'maxHorizontalAccuracyCE90', metadata_aggregation."maxHorizontalAccuracyCE90",
               'minHorizontalAccuracyCE90', metadata_aggregation."minHorizontalAccuracyCE90",
               'sensors', metadata_aggregation."sensors",
-              'productBoundingBox', footprint_aggregation.bbox
+              'productBoundingBox', footprint_aggregation.bbox${
+                filteredPolygonPartsQuery
+                  ? `,\n              'ingestionDateUTC', metadata_aggregation."ingestionDateUTC",\n              'productVersion', metadata_aggregation."productVersion"`
+                  : ''
+              }
             )
           END
         )`,
@@ -1064,6 +1095,7 @@ export class PolygonPartsManager {
         geometryColumn
       )
       .addSelect('filter_id')
+      .addSelect(`(properties ->> 'maxResolutionDeg')::numeric`, 'max_resolution_deg')
       .leftJoin(
         'filter_geometries',
         'filter_geometries',
@@ -1078,6 +1110,7 @@ export class PolygonPartsManager {
       .select('polygon_part_id')
       .addSelect(`(st_dump(${geometryColumn})).geom`, geometryColumn)
       .addSelect(`array_remove(array_agg(filter_id), NULL)`, 'filter_ids')
+      .addSelect('min(max_resolution_deg)', 'requested_max_resolution_deg')
       .from('intersected_polygon_parts', 'intersected_polygon_parts')
       .groupBy('polygon_part_id')
       .addGroupBy(geometryColumn);
